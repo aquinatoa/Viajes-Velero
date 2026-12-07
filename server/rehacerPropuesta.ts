@@ -112,6 +112,7 @@ export async function borradorParaRehacer(
   let canal = "GENERIC";
   let descuentos: Record<string, unknown> = {};
   let suplementosB2C: Record<string, unknown> = {};
+  let comisionesCliente: Record<string, number> = {};
   let preciosFijados: Record<string, number> = {};
   let lineas: Record<string, unknown[]> = {};
   let tope: number | null = null;
@@ -131,6 +132,7 @@ export async function borradorParaRehacer(
         if (typeof guardado.canal === "string" && guardado.canal) canal = guardado.canal;
         descuentos = (guardado.descuentos as Record<string, unknown>) ?? {};
         suplementosB2C = (guardado.suplementosB2C as Record<string, unknown>) ?? {};
+        comisionesCliente = (guardado.comisionesCliente as Record<string, number>) ?? {};
         preciosFijados = (guardado.preciosFijados as Record<string, number>) ?? {};
         lineas = (guardado.lineas as Record<string, unknown[]>) ?? {};
         tope = typeof guardado.tope === "number" ? guardado.tope : null;
@@ -212,6 +214,7 @@ export async function borradorParaRehacer(
     preciosFijados,
     descuentos,
     suplementosB2C,
+    comisionesCliente,
     lineas,
     composicion,
     hotelesAdHoc,

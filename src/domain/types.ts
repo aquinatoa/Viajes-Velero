@@ -349,6 +349,12 @@ export interface ActivitySearchMatch {
    */
   descuento?: { tipo: "EUR" | "PCT"; valor: number; antes: number } | null;
   /**
+   * La comisión del cliente en una entrada con PVP (PortAventura, 26/11/2026): el
+   * porcentaje, el PVP por alumno y el neto por alumno, antes del suplemento B2C y del
+   * descuento. Si la hay, `rate.salePvpAmount` ya es el precio con la comisión descontada.
+   */
+  comisionCliente?: { porcentaje: number; pvp: number; neto: number } | null;
+  /**
    * Las demás tarifas de la actividad para este canal. PortAventura Park tiene
    * 81 -tramo de edad × tipo de entrada × periodo- y quien cotizaba veía una
    * sola, sin saber cuál era ni que había otras.
@@ -401,6 +407,8 @@ export interface ProposalBuilderState {
   descuentos?: Record<string, import("./descuentoDeActividad").DescuentoDeActividad>;
   /** El suplemento B2C de cada alojamiento y actividad, sumado al precio (24/11/2026). */
   suplementosB2C?: Record<string, import("./suplementoB2C").SuplementoB2C>;
+  /** La comisión del cliente puesta a mano en cada actividad con PVP (26/11/2026). */
+  comisionesCliente?: Record<string, number>;
   preciosFijados?: Record<string, number>;
   lineasSinDescuento?: Record<string, LineaDeActividad[]>;
   /** El día de cada actividad y la entrada pedida (26/10/2026). */

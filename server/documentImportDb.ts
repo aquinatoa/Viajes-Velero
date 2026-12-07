@@ -1763,7 +1763,8 @@ async function buildPublishPlan(sourceDocumentId: string, context: PublishApprov
     const adjustmentsText = approvedAdjustments
       .map((adjustment) =>
         adjustment.amount != null
-          ? `${adjustment.concept} (${adjustment.amount})`
+          ? // Con su unidad: «(38)» a secas llegaba al colegio sin € (Ricard, 07/12/2026).
+            `${adjustment.concept} (${adjustment.amount} ${/percent|porcent/i.test(String(adjustment.amountType ?? "")) ? "%" : "€"})`
           : adjustment.concept,
       )
       .join(" | ");

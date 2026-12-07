@@ -81,6 +81,8 @@ export interface BorradorSolicitud {
   descuentos?: Record<string, DescuentoDeActividad>;
   /** El suplemento B2C de cada alojamiento y actividad (24/11/2026). */
   suplementosB2C?: Record<string, import("../../domain/suplementoB2C").SuplementoB2C>;
+  /** La comisión del cliente puesta a mano en cada actividad con PVP (26/11/2026). */
+  comisionesCliente?: Record<string, number>;
   /**
    * Las entradas de cada actividad (tarifa × cantidad). Sin ellas, al retomar
    * el borrador el Caribe volvía a la tarifa más barata («Pax con

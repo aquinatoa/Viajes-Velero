@@ -7,6 +7,14 @@ import { departamentoDesdeCrm, type DepartamentoDelTrato } from "./tratosPorDepa
 // los dos usa lo importado en su cuerpo, habrá que sacar el embudo a su propio
 // módulo.
 import { FASES } from "./crmPipeline";
+import {
+  datosDeLaTransicion,
+  elegirTransicion,
+  leerRespuestaDeBlueprint,
+  mismaFase,
+  transicionesPosibles,
+  type BlueprintDelTrato,
+} from "./faseEnBlueprint";
 type ZohoTokenResponse = {
   access_token: string;
   refresh_token?: string;
@@ -270,7 +278,9 @@ async function zohoRequest<T>(path: string, init?: RequestInit, retry = true): P
     // Zoho mete el motivo de verdad en data[0] («INVALID_DATA», con el campo
     // que rechaza); el mensaje de arriba es genérico. Se enseña todo: el 400
     // de Ricard (29/09/2026) llegó a pantalla como «Zoho devolvió 400» y nada más.
-    const primero = (json as { data?: Array<{ code?: string; message?: string; details?: unknown }> }).data?.[0];
+    // En las transiciones del blueprint el motivo viene en blueprint[0] (07/12/2026).
+    type Motivo = { code?: string; message?: string; details?: unknown };
+    const primero = (json as { data?: Motivo[]; blueprint?: Motivo[] }).data?.[0] ?? (json as { blueprint?: Motivo[] }).blueprint?.[0];
     const detalle = primero
       ? ` · ${primero.code ?? ""} ${primero.message ?? ""}${primero.details ? " " + JSON.stringify(primero.details) : ""}`.trimEnd()
       : "";
@@ -1271,6 +1281,165 @@ export async function getZohoDealStage(dealId: string): Promise<string> {
   return String(result.data?.[0]?.Stage ?? "");
 }
 
+/**
+ * Qué poner cuando un paso del proceso pide un dato que el trato no tiene.
+ *
+ * «Pendiente de Depósito» exige «Tipo de pago» (prueba real del 07/12/2026). En
+ * su CRM, 1.600 de 1.652 tratos son «Prepago» (97 %); Anthony decidió ponerlo
+ * por defecto. Solo se usa si el trato no lo tiene ya: un «Crédito» puesto a
+ * mano se respeta. ZOHO_BLUEPRINT_DEFECTOS (JSON) añade o cambia valores.
+ */
+function defectosDelBlueprint(): Record<string, unknown> {
+  const base: Record<string, unknown> = { Tipo_de_Pago: "Prepago" };
+  try {
+    const v = JSON.parse(process.env.ZOHO_BLUEPRINT_DEFECTOS || "{}");
+    return v && typeof v === "object" && !Array.isArray(v) ? { ...base, ...(v as Record<string, unknown>) } : base;
+  } catch {
+    return base;
+  }
+}
+
+/** Los campos que Zoho dice que faltan («mandatory param missing»), por su nombre de API. */
+function camposQueFaltan(error: unknown): string[] {
+  const texto = String(error instanceof Error ? error.message : error);
+  return [...texto.matchAll(/"api_name":"([^"]+)","message":"mandatory param missing"/g)].map((m) => m[1]);
+}
+
+/** El proceso guiado en que está el trato, o null si no está en ninguno. */
+async function leerBlueprintDelTrato(dealId: string): Promise<BlueprintDelTrato | null> {
+  try {
+    const respuesta = await zohoRequest<unknown>(`${zohoConfig.dealsModule}/${dealId}/actions/blueprint`, {
+      method: "GET",
+    });
+    return leerRespuestaDeBlueprint(respuesta);
+  } catch (error) {
+    // Un trato fuera de cualquier proceso (los de Sports) responde así.
+    if (error instanceof Error && /RECORD_NOT_IN_PROCESS|not in (?:any )?(?:blueprint|process)/i.test(error.message)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Pone el trato en la fase `destino`, esté o no en un proceso guiado.
+ *
+ * Fuera de proceso (Sports), se escribe el campo como siempre. Dentro (Grupos,
+ * blueprint «Gestión comercial»), se ejecutan las transiciones del proceso una a
+ * una hasta llegar, marcando la lista de comprobación y dejando la nota que
+ * pida cada paso (ver `faseEnBlueprint.ts`). Tras cada paso se vuelve a leer la
+ * fase: Zoho responde «transition saved partially» sin moverla si falta algo, y
+ * dar por hecho un paso que no se hizo es justo el error que hay que evitar.
+ *
+ * Lanza un error que se entiende si el proceso no deja llegar a esa fase.
+ */
+export async function cambiarFaseDelTrato(
+  dealId: string,
+  destino: string,
+  nota = "",
+): Promise<{ via: "campo" | "blueprint"; pasos: string[] }> {
+  let bp = await leerBlueprintDelTrato(dealId);
+  if (!bp) {
+    await zohoRequest(`${zohoConfig.dealsModule}/${dealId}`, {
+      method: "PUT",
+      body: JSON.stringify({ data: [{ Stage: destino }] }),
+    });
+    return { via: "campo", pasos: [destino] };
+  }
+
+  const pasos: string[] = [];
+  // Los proveedores del trato, por si un paso los pide y el trato no tiene
+  // ninguno: «Presupuesto Enviado» los exige (prueba real del 07/12/2026). Se
+  // leen una vez y solo si hacen falta.
+  let proveedores: string[] | null = null;
+  const proveedoresDelTrato = async () => {
+    if (proveedores) return proveedores;
+    const r = await zohoRequest<ZohoRecordResponse<Record<string, unknown>>>(
+      `${zohoConfig.dealsModule}/${dealId}?fields=Servicios_Contratados`,
+      { method: "GET" },
+    );
+    const filas = (r.data?.[0]?.Servicios_Contratados as Array<{ Proveedor?: { id?: string } | null }> | undefined) ?? [];
+    proveedores = filas.map((f) => f.Proveedor?.id ?? "").filter(Boolean);
+    return proveedores;
+  };
+  for (let vuelta = 0; vuelta < 6; vuelta += 1) {
+    if (mismaFase(bp.actual, destino)) return { via: "blueprint", pasos };
+
+    const transicion = elegirTransicion(bp.actual, destino, bp.transiciones);
+    if (!transicion) {
+      throw new Error(
+        `El proceso «${bp.proceso}» de vuestro CRM no deja pasar de «${bp.actual}» a «${destino}». ` +
+          `Desde «${bp.actual}» solo permite: ${transicionesPosibles(bp)}.`,
+      );
+    }
+
+    const datos: Record<string, unknown> = datosDeLaTransicion(
+      transicion,
+      nota,
+      transicion.campos.some((c) => c.api_name === "Proveedores") ? await proveedoresDelTrato() : [],
+    );
+    const darElPaso = () =>
+      zohoRequest(`${zohoConfig.dealsModule}/${dealId}/actions/blueprint`, {
+        method: "PUT",
+        body: JSON.stringify({ blueprint: [{ transition_id: transicion.id, data: datos }] }),
+      });
+    try {
+      await darElPaso();
+    } catch (error) {
+      let faltan = camposQueFaltan(error);
+      if (faltan.length === 0) throw error;
+      // Lo que falte se completa con lo que ya tiene el trato y, si no tiene
+      // nada, con el valor por defecto (Tipo de pago → Prepago). Una sola vez.
+      const defectos = defectosDelBlueprint();
+      const r = await zohoRequest<ZohoRecordResponse<Record<string, unknown>>>(
+        `${zohoConfig.dealsModule}/${dealId}?fields=${faltan.join(",")}`,
+        { method: "GET" },
+      );
+      const delTrato = r.data?.[0] ?? {};
+      for (const campo of faltan) {
+        const suyo = delTrato[campo];
+        const valor = suyo !== null && suyo !== undefined && suyo !== "" ? suyo : defectos[campo];
+        if (valor !== undefined) datos[campo] = valor;
+      }
+      try {
+        if (faltan.some((c) => datos[c] === undefined)) throw error;
+        await darElPaso();
+        faltan = [];
+      } catch (otro) {
+        const siguen = camposQueFaltan(otro).map((c) => `«${c.replace(/_/g, " ")}»`);
+        if (siguen.length === 0) throw otro;
+        throw new Error(
+          `Vuestro CRM pide rellenar ${siguen.join(", ")} para pasar a «${transicion.destino}». ` +
+            `El trato se ha quedado en «${bp.actual}»${pasos.length ? ` (la app ya dio: ${pasos.join(" → ")})` : ""}: ` +
+            "rellénalo en el CRM y da el paso desde allí.",
+        );
+      }
+    }
+    pasos.push(transicion.nombre);
+
+    const antes = bp.actual;
+    bp = await leerBlueprintDelTrato(dealId);
+    const ahora = bp ? bp.actual : await getZohoDealStage(dealId);
+    if (mismaFase(ahora, antes) && !mismaFase(transicion.destino, antes)) {
+      throw new Error(
+        `Zoho no completó el paso «${transicion.nombre}» del proceso «${bp?.proceso ?? ""}»: el trato sigue en «${ahora}». ` +
+          "Puede que esa transición pida un dato más; hay que darla a mano en el CRM.",
+      );
+    }
+    if (!bp) {
+      // Ha salido del proceso: lo que quede se escribe como siempre.
+      if (!mismaFase(ahora, destino)) {
+        await zohoRequest(`${zohoConfig.dealsModule}/${dealId}`, {
+          method: "PUT",
+          body: JSON.stringify({ data: [{ Stage: destino }] }),
+        });
+      }
+      return { via: "blueprint", pasos };
+    }
+  }
+  throw new Error(`No se pudo llevar el trato a «${destino}»: el proceso no llega en seis pasos.`);
+}
+
 const CHOSEN_OPTION_PREFIX = "▸ Opción elegida por el cliente:";
 
 /**
@@ -1312,8 +1481,17 @@ export async function updateZohoDeal(payload: {
     description = `${description.trimEnd()}\n▸ Nota${stamp}: ${payload.note.trim()}`;
   }
 
+  // La fase va aparte: en los tratos de Grupos solo se mueve con las
+  // transiciones del proceso guiado (04/12/2026). Si no se puede, lanza y no se
+  // escribe la nota de un cambio que no ha pasado.
+  if (payload.stage) {
+    const actual = await getZohoDealStage(payload.dealId);
+    if (!mismaFase(actual, payload.stage)) {
+      await cambiarFaseDelTrato(payload.dealId, payload.stage, payload.note ?? "");
+    }
+  }
+
   const update: Record<string, unknown> = {};
-  if (payload.stage) update.Stage = payload.stage;
   if (payload.dealName && payload.dealName.trim()) update.Deal_Name = payload.dealName.trim();
   if (needsDescription) update.Description = description.trim();
 

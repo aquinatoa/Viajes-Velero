@@ -121,10 +121,43 @@ export function leerRango(texto: string, hoy: Date): RangoLeido {
   }
 
   // 3) Numérico DD/MM/AAAA
-  const numerico = [...texto.matchAll(/\b(\d{1,2})[/.-](\d{1,2})[/.-](20\d{2})\b/g)].map((m) =>
-    aIso(Number(m[3]), Number(m[2]), Number(m[1])),
-  );
+  //
+  // Con tres o más fechas que caen en el mismo viaje es un programa día a día:
+  //   06.04.2027 - Arribada a Salou
+  //   07.04.2027 - Port Aventura
+  //   08.04.2027 - Matí activitat … - Check-out
+  // y el viaje va de la primera a la última. Javier (04/12/2026): se tomaban
+  // solo las dos primeras y salió 1 noche en vez de 2. Si están muy separadas
+  // (una fecha límite de respuesta, otro año), se queda la lectura de siempre.
+  const numerico = [...texto.matchAll(/\b(\d{1,2})[/.-](\d{1,2})[/.-](20\d{2})\b/g)]
+    .filter((m) => Number(m[2]) >= 1 && Number(m[2]) <= 12 && diaValido(Number(m[1])))
+    .map((m) => aIso(Number(m[3]), Number(m[2]), Number(m[1])));
+  if (numerico.length >= 3) {
+    const ordenadas = [...numerico].sort();
+    const dias = (Date.parse(ordenadas[ordenadas.length - 1]) - Date.parse(ordenadas[0])) / 86_400_000;
+    if (dias > 0 && dias <= 31) return { desde: ordenadas[0], hasta: ordenadas[ordenadas.length - 1] };
+  }
   if (numerico.length >= 2) return { desde: numerico[0], hasta: numerico[1] };
+
+  // 3a) Los días con guion y el mes y el año una sola vez: «26.-29.03.2027»,
+  // «26-29.03.2027», «26 - 29/03/2027», «del 26 al 29/03/2027». Así lo escribe
+  // el turoperador suizo (Ricard, 07/12/2026: la app le preguntaba qué día
+  // llegaban con las fechas en el mensaje).
+  const diasConGuion = texto.match(
+    /(?<![\d./-])(\d{1,2})\.?\s*(?:–|—|-|a|al|hasta|bis|to)\s*(\d{1,2})[./-](\d{1,2})[./-](20\d{2})\b/,
+  );
+  if (diasConGuion) {
+    const d1 = Number(diasConGuion[1]);
+    const d2 = Number(diasConGuion[2]);
+    const mes = Number(diasConGuion[3]);
+    const anio = Number(diasConGuion[4]);
+    if (mes >= 1 && mes <= 12 && diaValido(d1) && diaValido(d2)) {
+      // «30.-02.04.2027»: el primero es del mes anterior.
+      const m1 = d1 > d2 ? ((mes + 10) % 12) + 1 : mes;
+      const a1 = d1 > d2 && mes === 1 ? anio - 1 : anio;
+      return { desde: aIso(a1, m1, d1), hasta: aIso(anio, mes, d2) };
+    }
+  }
 
   // 3b) Numérico con el año solo al final: «31.01. – 06.02.2027»,
   // «31/01 - 06/02/2027». Así lo escribe el turoperador suizo, y es lo que

@@ -645,10 +645,8 @@ export async function marcarOpcionElegida(
   const depositDueAt = new Date(chosenAt);
   depositDueAt.setDate(depositDueAt.getDate() + DEPOSIT_DEADLINE_DAYS);
 
-  const elegida = await prisma.proposalDelivery.update({
-    where: { id: delivery.id },
-    data: { chosenOptionNumber: optionNumber, chosenAt, depositDueAt },
-  });
+  const elegida = await reclamarLaEleccion(delivery.id, optionNumber, chosenAt, depositDueAt);
+  if (!elegida.primera) return elegida.delivery;
 
   await reflejarEnElCrm(
     delivery.id,
@@ -663,7 +661,31 @@ export async function marcarOpcionElegida(
   // puede tardar y quien elige no tiene por qué esperarlo (06/11/2026).
   void avisarPendienteDeDeposito(delivery.id, optionNumber, quien);
 
-  return elegida;
+  return elegida.delivery;
+}
+
+/**
+ * Guarda la opción elegida SOLO si aún no había ninguna, en una sola operación.
+ *
+ * Javier, 04/12/2026: el colegio aceptó y en «Servicios Contratados» salió cada
+ * fila dos veces, creadas en el mismo segundo y con los ids intercalados. Es lo
+ * que deja una aceptación que llega dos veces a la vez (doble clic, reintento del
+ * navegador): las dos miraban «¿ya hay opción?», las dos veían que no, y las dos
+ * escribían lo contratado en el CRM. Con `updateMany` condicionado solo una de
+ * las dos se lleva la elección; la otra ve que ya estaba y no toca el CRM.
+ */
+async function reclamarLaEleccion(
+  deliveryId: string,
+  optionNumber: number,
+  chosenAt: Date,
+  depositDueAt: Date,
+): Promise<{ primera: boolean; delivery: Awaited<ReturnType<typeof prisma.proposalDelivery.findUniqueOrThrow>> }> {
+  const { count } = await prisma.proposalDelivery.updateMany({
+    where: { id: deliveryId, chosenOptionNumber: null },
+    data: { chosenOptionNumber: optionNumber, chosenAt, depositDueAt },
+  });
+  const delivery = await prisma.proposalDelivery.findUniqueOrThrow({ where: { id: deliveryId } });
+  return { primera: count === 1, delivery };
 }
 
 /**
@@ -681,10 +703,8 @@ export async function chooseOption(token: string, optionNumber: number) {
   const depositDueAt = new Date(chosenAt);
   depositDueAt.setDate(depositDueAt.getDate() + DEPOSIT_DEADLINE_DAYS);
 
-  const elegida = await prisma.proposalDelivery.update({
-    where: { id: delivery.id },
-    data: { chosenOptionNumber: optionNumber, chosenAt, depositDueAt },
-  });
+  const elegida = await reclamarLaEleccion(delivery.id, optionNumber, chosenAt, depositDueAt);
+  if (!elegida.primera) return elegida.delivery; // la otra petición ya lo está haciendo
 
   await reflejarEnElCrm(
     delivery.id,
@@ -699,7 +719,7 @@ export async function chooseOption(token: string, optionNumber: number) {
   // no debe esperar al SMTP para ver su confirmación.
   void avisarPendienteDeDeposito(delivery.id, optionNumber);
 
-  return elegida;
+  return elegida.delivery;
 }
 
 /**

@@ -6902,6 +6902,13 @@ button.cw-ev__more:hover { text-decoration: underline; }
 }
 
 /* â”€â”€ Hoteles â”€â”€ */
+/* Lo elegido, siempre a la vista: Ricard (07/12/2026) no veia que hotel tenia elegido. */
+.cv__elegidos { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 8px; font-size: 12.5px; }
+.cv__elegidos-vacio { color: var(--muted); }
+.cv__elegido { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 10px; border-radius: 999px; background: #eef3fb; border: 1px solid var(--line, #d9dee7); }
+.cv__elegido b { font-weight: 700; }
+.cv__elegido button { border: 0; background: transparent; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 6px; color: var(--muted); }
+.cv__elegido button:hover { color: inherit; }
 .cv__opsh {
   display: flex;
   align-items: center;
@@ -12678,6 +12685,14 @@ table.rate-mx .rate-mx__grp { border-left: 2px solid var(--border); }
   margin-top: 8px;
 }
 
+/* La caja crece con el texto hasta media pantalla (el alto lo pone la pantalla);
+   de inicio, cuatro líneas. */
+.cv__pie .cv__composer {
+  min-height: 96px;
+  max-height: 50vh;
+  line-height: 1.45;
+}
+
 /* La tira que sustituye a la puerta una vez confirmado: el control no puede
    desaparecer justo después de usarlo. */
 .cv__revisado {
@@ -13529,6 +13544,21 @@ table.rate-mx .rate-mx__grp { border-left: 2px solid var(--border); }
 /* El suplemento B2C (24/11/2026): en la actividad va en la misma fila que el descuento. */
 .cv__desc .cv__desc--b2c {
   margin: 0;
+}
+/* El precio de un servicio, editable en cada presupuesto (30/11/2026). */
+.cv__lineas-precio {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.cv__lineas-precio input {
+  width: 84px;
+  text-align: right;
+}
+.cv__lineas-precio small {
+  color: var(--muted);
+  font-size: 11px;
 }
 .rv__desc {
   margin: 4px 0 0;

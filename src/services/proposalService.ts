@@ -1,6 +1,7 @@
 import { limpiarNotas } from "../domain/notasDeLaPropuesta";
 import { porAlumno, totalDeLineas } from "../domain/lineasDeActividad";
 import { textoDelDescuento } from "../domain/descuentoDeActividad";
+import { textoDeLaComision } from "../domain/comisionDelCliente";
 import { costesDelTramo, textoDelDesglose } from "../domain/estancia";
 import type {
   ApproveProposalInput,
@@ -163,11 +164,19 @@ export const buildProposal = (input: BuildProposalInput): Promise<TripProposal> 
               : "A consultar",
         // El descuento se dice en el documento: Oravia lo usa para promocionar
         // que el colegio contrate también el alojamiento (19/10/2026).
-        descriptionSnapshot: selected.descuento
-          ? [selected.activity.descriptionText, `Precio con descuento: ${textoDelDescuento(selected.descuento)}.`]
-              .filter(Boolean)
-              .join("\n")
-          : selected.activity.descriptionText,
+        // La comisión del cliente se dice en el documento (Ruth, 24/11/2026: «el cliente
+        // debe ver el PVP y la comisión que se le aplica en cada reserva y después el
+        // precio neto final»). El descuento también: Oravia lo usa para promocionar.
+        descriptionSnapshot:
+          [
+            selected.activity.descriptionText,
+            selected.comisionCliente
+              ? `${textoDeLaComision(selected.comisionCliente.pvp, selected.comisionCliente.porcentaje)}.`
+              : null,
+            selected.descuento ? `Precio con descuento: ${textoDelDescuento(selected.descuento)}.` : null,
+          ]
+            .filter(Boolean)
+            .join("\n") || selected.activity.descriptionText,
         lines: activas.length ? activas : null,
         amountTotal: total,
         // Con líneas (varias tarifas × cantidad) no hay un coste por alumno.
@@ -202,6 +211,7 @@ export const buildProposal = (input: BuildProposalInput): Promise<TripProposal> 
       requisitos: input.builderState.requisitos ?? [],
       descuentos: input.builderState.descuentos ?? {},
       suplementosB2C: input.builderState.suplementosB2C ?? {},
+      comisionesCliente: input.builderState.comisionesCliente ?? {},
       preciosFijados: input.builderState.preciosFijados ?? {},
       lineas: input.builderState.lineasSinDescuento ?? {},
       fechasDeVisita: input.builderState.fechasDeVisita ?? {},

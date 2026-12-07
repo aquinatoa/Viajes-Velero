@@ -22,7 +22,14 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import PDFDocument from "pdfkit";
-import { conVocabularioEnTodo } from "../src/domain/vocabularioDelGrupo";
+import { conExtras, conVocabularioEnTodo, esDeSports } from "../src/domain/vocabularioDelGrupo";
+import {
+  depositoDelProveedor,
+  esCondicionDePago,
+  observacionesParaElColegio,
+  pagoInicialAlCliente,
+  type PagoInicial,
+} from "../src/domain/pagoAlCliente";
 import { fechaEnIdioma, texto, type ClaveDeTexto, type IdiomaDelDocumento } from "../src/domain/idiomaDelDocumento";
 
 // Ver `documentStorage.ts`: `ORAVIA_STORAGE_DIR` mueve todo el almacén.
@@ -209,6 +216,10 @@ export function textoParaElCliente(texto?: string | null): string {
  */
 let idiomaDelPdf: IdiomaDelDocumento = "es";
 const T = (clave: ClaveDeTexto, valores?: Record<string, string | number>) => texto(idiomaDelPdf, clave, valores);
+/** En Sports, «Extras» donde en Grupos dice «Actividades» (Ricard, 07/12/2026). Se pone como el idioma. */
+let extrasEnElPdf = false;
+const TA = (clave: "actividades" | "totalDeLasActividades" | "columnaActividades") =>
+  T(extrasEnElPdf ? ({ actividades: "extras", totalDeLasActividades: "totalDeLosExtras", columnaActividades: "columnaExtras" } as const)[clave] : clave);
 
 function formatDate(value?: Date | null): string {
   return fechaEnIdioma(value, idiomaDelPdf);
@@ -441,6 +452,12 @@ export interface OpcionParaElCliente {
   gratuidades: string | null;
   condiciones: Condicion[];
   observaciones: Condicion[];
+  /**
+   * Lo que el colegio paga al confirmar, en %; el resto, 30 días antes de llegar.
+   * Sale del depósito que pide el proveedor (Javier, 04/12/2026). Las condiciones
+   * de pago del hotel ya no se enseñan: son las que nos pone a nosotros.
+   */
+  pagoInicial?: PagoInicial;
 }
 
 export interface ActividadParaElCliente {
@@ -485,6 +502,8 @@ export interface DocumentoParaElCliente {
   resumen: ResumenParaElCliente | null;
   /** Las notas, tal como las escribió quien cotiza; null si no hay. */
   notas: string | null;
+  /** Sports: las actividades se llaman «Extras». */
+  extras?: boolean;
 }
 
 /** Una opción como la lee el colegio. */
@@ -545,6 +564,7 @@ export function opcionParaElCliente(option: PdfOption, fechaEntrada?: Date | nul
   const gratuidades = condicionesEnLista(option.freePolicyText);
   // Las gratuidades ya van en su recuadro: no se repiten debajo.
   const enElRecuadro = new Set(gratuidades.map((g) => g.texto.toLowerCase().replace(/\s+/g, " ")));
+  const condiciones = condicionesEnLista(option.conditionsText);
 
   return {
     optionNumber: option.optionNumber,
@@ -557,10 +577,11 @@ export function opcionParaElCliente(option: PdfOption, fechaEntrada?: Date | nul
     desglose: tramos,
     desgloseTexto,
     gratuidades: gratuidades.length ? gratuidades.map((condicion) => condicion.texto).join(" ") : null,
-    condiciones: condicionesEnLista(option.conditionsText).filter(
-      (c) => !enElRecuadro.has(c.texto.toLowerCase().replace(/\s+/g, " ")),
+    condiciones: condiciones.filter(
+      (c) => !enElRecuadro.has(c.texto.toLowerCase().replace(/\s+/g, " ")) && !esCondicionDePago(c),
     ),
-    observaciones: condicionesEnLista(option.observationsText),
+    observaciones: condicionesEnLista(observacionesParaElColegio(option.observationsText)),
+    pagoInicial: pagoInicialAlCliente(depositoDelProveedor(condiciones)),
   };
 }
 
@@ -676,12 +697,21 @@ export function actividadesParaElCliente(input: PdfInput): ActividadesParaElClie
   // el colegio suma al alojamiento, así que se da en las dos unidades. Por
   // alumno, lo que paga cada uno; lo de los profesores que pagan, aparte.
   const redondo = (n: number) => Math.round(n * 100) / 100;
+  // «Los precios son por persona» solo si lo son todos: Ricard (07/12/2026) tenía
+  // un bus por unidad y el documento decía que era por persona.
+  const porUnidad = /\b(?:por|per)\s+(?:grupo|grup|group|unidad|unitat|unit|hora|hour|servicio|servei|service|veh[ií]culo|bus|autob[uú]s|d[ií]a|dia|day)\b/i;
+  const todasPorPersona = itinerario.every(
+    ({ actividad }) =>
+      !(actividad.groupAmount != null && actividad.groupAmount > 0 && actividad.studentAmount == null) &&
+      !porUnidad.test(`${actividad.priceText ?? ""} ${actividad.linesText ?? ""} ${(actividad.linesList ?? []).join(" ")}`),
+  );
+  const porPersona = todasPorPersona ? " Los precios son por persona." : "";
   return {
     intro: sinAlojamiento
-      ? "El programa de actividades, sin alojamiento. Los precios son por persona."
+      ? `El programa de actividades, sin alojamiento.${porPersona}`
       : todasIguales
-        ? "El mismo programa para todas las opciones de alojamiento. Los precios son por persona."
-        : "Cada actividad indica en qué opciones va incluida. Los precios son por persona.",
+        ? `El mismo programa para todas las opciones de alojamiento.${porPersona}`
+        : `Cada actividad indica en qué opciones va incluida.${porPersona}`,
     lista,
     total: `${formatMoney(redondo(delGrupo))} para el grupo`,
     totalDetalle:
@@ -772,7 +802,26 @@ export function totalesDeLaOpcion(
  * que abre el cliente; las notas, que las escribe quien cotiza, no se tocan.
  */
 export function documentoParaElCliente(input: PdfInput): DocumentoParaElCliente {
-  return conVocabularioEnTodo(documentoConPalabrasDeColegio(input), input.department, ["notas"]);
+  const documento = conVocabularioEnTodo(documentoConPalabrasDeColegio(input), input.department, ["notas"]);
+  if (!esDeSports(input.department)) return documento;
+  // En Sports son «extras» (Ricard, 07/12/2026). Solo en lo que escribe la app
+  // (entradillas, sumas, notas del resumen): el nombre que el proveedor puso a
+  // cada actividad se respeta.
+  return {
+    ...documento,
+    extras: true,
+    opciones: documento.opciones.map((o) =>
+      "totalDetalle" in o ? { ...o, totalDetalle: conExtras((o as { totalDetalle?: string | null }).totalDetalle ?? null) } : o,
+    ),
+    actividades: documento.actividades
+      ? {
+          ...documento.actividades,
+          intro: conExtras(documento.actividades.intro),
+          lista: documento.actividades.lista.map((a) => ({ ...a, detalle: conExtras(a.detalle) })),
+        }
+      : null,
+    resumen: documento.resumen ? { ...documento.resumen, nota: conExtras(documento.resumen.nota) } : null,
+  };
 }
 
 function documentoConPalabrasDeColegio(input: PdfInput): DocumentoParaElCliente {
@@ -884,6 +933,17 @@ function drawOption(doc: PDFKit.PDFDocument, opcion: OpcionParaElCliente, top: n
     y += alto + 8;
   }
 
+  if (opcion.pagoInicial) {
+    const frase = T("pagoEnDosVeces", { a: opcion.pagoInicial, b: 100 - opcion.pagoInicial });
+    y = conSitio(doc, y, 34);
+    doc.font("Helvetica-Bold").fontSize(7.5).fillColor(MUTED);
+    doc.text(T("condicionesDePago").toUpperCase(), 50, y, { characterSpacing: 0.6 });
+    y = doc.y + 3;
+    doc.font("Helvetica").fontSize(9.5).fillColor(INK);
+    doc.text(frase, 50, y, { width: 495 });
+    y = doc.y + 8;
+  }
+
   for (const [titulo, condiciones] of [
     [T("condiciones"), opcion.condiciones],
     [T("observaciones"), opcion.observaciones],
@@ -932,7 +992,7 @@ function drawActividades(doc: PDFKit.PDFDocument, actividades: ActividadesParaEl
   let y = top;
 
   doc.font("Helvetica-Bold").fontSize(8).fillColor(MUTED);
-  doc.text(`${numero} · ${T("actividades").toUpperCase()}`, 50, y, { characterSpacing: 0.8 });
+  doc.text(`${numero} · ${TA("actividades").toUpperCase()}`, 50, y, { characterSpacing: 0.8 });
   y = doc.y + 4;
 
   doc.font("Helvetica").fontSize(9).fillColor(MUTED);
@@ -983,7 +1043,7 @@ function drawActividades(doc: PDFKit.PDFDocument, actividades: ActividadesParaEl
   y += 8;
 
   doc.font("Helvetica-Bold").fontSize(10).fillColor(INK);
-  doc.text(T("totalDeLasActividades"), 50, y, { width: 240 });
+  doc.text(TA("totalDeLasActividades"), 50, y, { width: 240 });
   doc.font("Helvetica-Bold").fontSize(10).fillColor(NAVY);
   doc.text(actividades.total, 300, y, { width: 245, align: "right" });
   y = doc.y + 2;
@@ -1009,7 +1069,7 @@ function drawResumen(doc: PDFKit.PDFDocument, resumen: ResumenParaElCliente, top
   doc.font("Helvetica-Bold").fontSize(7.5).fillColor(MUTED);
   doc.text(T("columnaOpcion").toUpperCase(), 50, y, { width: 190 });
   doc.text(T("columnaAlojamiento").toUpperCase(), 240, y, { width: 95, align: "right" });
-  doc.text(T("columnaActividades").toUpperCase(), 340, y, { width: 95, align: "right" });
+  doc.text(TA("columnaActividades").toUpperCase(), 340, y, { width: 95, align: "right" });
   doc.text(T("columnaTotal").toUpperCase(), 440, y, { width: 105, align: "right" });
   y = doc.y + 4;
   doc.moveTo(50, y).lineTo(545, y).lineWidth(1).strokeColor(HAIRLINE).stroke();
@@ -1131,6 +1191,7 @@ export async function buildProposalPdf(input: PdfInput): Promise<string> {
   // El documento, ya traducido si lo trae; y a partir de aquí, los rótulos en su idioma.
   const documento = input.documentoTraducido ?? documentoParaElCliente(input);
   idiomaDelPdf = input.idioma ?? "es";
+  extrasEnElPdf = documento.extras ?? esDeSports(input.department);
 
   let y = drawHeader(doc, input);
   y = drawTripSummary(doc, input, y);
@@ -1214,6 +1275,7 @@ export async function buildProposalPdf(input: PdfInput): Promise<string> {
   drawFooter(doc, input);
   doc.end();
   idiomaDelPdf = "es";
+  extrasEnElPdf = false;
 
   try {
     await new Promise<void>((resolve, reject) => {

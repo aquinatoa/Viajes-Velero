@@ -137,13 +137,43 @@ function extractDates(text: string, hoy: Date) {
   return { dateFrom: desde, dateTo: hasta };
 }
 
+/**
+ * Las líneas que hablan de un transporte: «Bus Aeropuerto de Barcelona a Cambrils
+ * para 55 pax». Esa cifra son las PLAZAS del autocar, no el tamaño del grupo.
+ *
+ * Ricard, 07/12/2026: el grupo era de 26 («for around 26 Pax») y, al pedir en un
+ * segundo mensaje un bus de 55 plazas, la app pasó a 55 alumnos. Cada mensaje se
+ * lee por separado y el último manda, así que el «55 pax» del bus pisaba al grupo.
+ */
+// Ni «coach» ni «van»: «24 players and 3 coaches» son entrenadores y «van 3
+// profesores» es el verbo.
+const LINEA_DE_TRANSPORTE =
+  /\b(?:bus|buses|autobus|autobuses|autocar|autocares|minibus|microbus|transfer|transfers|traslado|traslados|trasllat|trasllats|shuttle|furgoneta)\b|\bplazas\b|\bseats?\b|\bseater\b/;
+
+/**
+ * En las líneas de transporte se borran solo las cifras de PLAZAS («55 pax»,
+ * «55 plazas», «55 seats», «55-seater»). Lo que diga de personas con nombre
+ * («50 alumnos y 4 profesores, necesitamos autobús») se sigue leyendo.
+ */
+function sinLineasDeTransporte(lower: string): string {
+  return lower
+    .split(/\r?\n/)
+    .map((linea) =>
+      LINEA_DE_TRANSPORTE.test(linea)
+        ? linea.replace(/\b\d{1,3}\s*(?:-\s*)?(?:pax|personas|persones|plazas|places|seats?|seater|persons|people|plazas)\b/g, " ")
+        : linea,
+    )
+    .join("\n");
+}
+
 function extractParticipants(text: string) {
-  const lower = stripAccents(text.toLowerCase());
+  const lower = sinLineasDeTransporte(stripAccents(text.toLowerCase()));
   const match =
     lower.match(
       // Los de Deportivo escriben «21 players», «21 jugadores», «21 Spieler»
-      // (Oravia Sports, 27/10/2026).
-      /(\d{1,3})\s+(estudiantes|alumnos|alumnas|escolares|participantes|ninos|ninas|chicos|chicas|chavales|jovenes|jugadores|jugadoras|deportistas|students|pupils|players|athletes|kids|children|spieler|spielerinnen|joueurs|joueuses|pax)\b/
+      // (Oravia Sports, 27/10/2026). En catalán, «30 alumnes» (Javier,
+      // 04/12/2026: lo escribió así y la app le volvió a preguntar cuántos eran).
+      /(\d{1,3})\s+(estudiantes|alumnos|alumnas|alumnes|estudiants|escolares|participantes|participants|ninos|ninas|nens|nenes|chicos|chicas|chavales|jovenes|joves|jugadores|jugadoras|jugadors|deportistas|esportistes|students|pupils|players|athletes|kids|children|spieler|spielerinnen|joueurs|joueuses|eleves|pax)\b/
     ) ??
     lower.match(/\b(?:somos|seriamos|iriamos|vamos)\s+(\d{1,3})\b/) ??
     lower.match(/grupo\s+de\s+(\d{1,3})/) ??
@@ -158,11 +188,12 @@ function extractParticipants(text: string) {
  * solicitud se queda con un hueco crítico aunque el dato esté en el correo.
  */
 function extractTeachers(text: string) {
-  const lower = stripAccents(text.toLowerCase());
+  const lower = sinLineasDeTransporte(stripAccents(text.toLowerCase()));
   const match =
     lower.match(
-      // En un equipo, los acompañantes son entrenadores y delegados.
-      /(\d{1,2})\s+(profesores|profesoras|profes|docentes|maestros|maestras|tutores|monitores|monitoras|acompanantes|adultos|entrenadores|entrenadoras|delegados|teachers|adults|staff|chaperones|coaches|trainers|betreuer|trainer|accompagnateurs|entraineurs)\b/
+      // En un equipo, los acompañantes son entrenadores y delegados. En catalán,
+      // «3 professors», «2 mestres», «acompanyants» (Javier, 04/12/2026).
+      /(\d{1,2})\s+(profesores|profesoras|professors|professores|profes|docentes|docents|maestros|maestras|mestres|tutores|tutors|monitores|monitoras|monitors|acompanantes|acompanyants|adultos|adults|entrenadores|entrenadoras|entrenadors|delegados|delegats|teachers|staff|chaperones|coaches|trainers|betreuer|trainer|accompagnateurs|entraineurs|enseignants|professeurs)\b/
     ) ??
     lower.match(/\b(?:van|vamos|iran|iriamos|mas)\s+(\d{1,2})\s+(?:profes|profesores|adultos)\b/) ??
     // «profesores: 2», «coaches: 3», como lo escribió Ricard.
@@ -426,6 +457,51 @@ function nombreDeLaFirma(text: string): string {
  * en el paso 1. Heurístico (sin IA, instantáneo). Extrae lo que detecte; lo que no
  * aparezca queda vacío para que el usuario lo complete.
  */
+/**
+ * El nombre del viaje cuando alguien lo dice con su etiqueta: «nombre grupo: jose
+ * luis capitan», «teams Name: Muothathal 2027», «nom del grup: …», «group name: …».
+ *
+ * Javier (04/12/2026) escribió en el chat «nombre grupo: jose luis capitan» y el
+ * trato salió como «Salou 2027»; Ricard (07/12/2026) puso «teams Name: Muothathal
+ * 2027» en el mensaje y el nombre se quedó en «2027». El nombre solo salía del
+ * centro, y aquí no había centro. Lo dicho con etiqueta manda: es la forma más
+ * explícita que hay de decirlo.
+ *
+ * Devuelve el nombre como lo escribe Oravia en su CRM: en mayúsculas y con el año
+ * del viaje si no lo trae («JOSE LUIS CAPITAN 2027»).
+ */
+const ETIQUETA_DE_NOMBRE =
+  /(?:^|\n)[ \t]*(?:[-•*][ \t]*)?(?:nombre\s+(?:del?\s+)?(?:grupo|viaje|equipo|oportunidad)|nom\s+(?:del?\s+)?(?:grup|viatge|equip)|teams?['’]?s?\s+name|group['’]?s?\s+name|trip\s+name|name\s+of\s+the\s+(?:team|group|trip)|nom\s+(?:de\s+l['’])?(?:equipe|groupe))[ \t]*[:=\-–][ \t]*([^\n]{2,80})/i;
+
+export function nombreDelViajeEscrito(text: string, anio?: string | number | null): string {
+  const encontrado = (text ?? "").match(ETIQUETA_DE_NOMBRE);
+  if (!encontrado) return "";
+  const nombre = encontrado[1]
+    .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, " ")
+    .replace(/[.,;:]+\s*$/, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
+  if (!nombre || !/\p{L}/u.test(nombre)) return "";
+  const a = anio ? String(anio) : "";
+  return a && !/\b20\d{2}\b/.test(nombre) ? `${nombre} ${a}` : nombre;
+}
+
+/**
+ * ¿Es un nombre que puso la app sola, y que por tanto se puede sustituir?
+ * Vacío, solo el año, o «[Viaje …] [destino] año» («Salou 2027»). Uno escrito
+ * a mano por quien cotiza no lo es, y no se toca.
+ */
+export function pareceNombreDeducido(nombre: string | null | undefined): boolean {
+  const n = stripAccents((nombre ?? "").trim().toLowerCase());
+  if (!n || /^\d{4}$/.test(n)) return true;
+  const destinos = destinationCatalog.flatMap((d) => d.aliases.map((a) => stripAccents(a)));
+  const destino = destinos.map((a) => a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  return new RegExp(
+    `^(?:viaje(?:\\s+(?:fin de curso|de estudios?|cultural|escolar))?\\s*)?(?:(?:${destino})\\s*)?(?:20\\d{2})?$`,
+  ).test(n);
+}
+
 export function extractClientInfo(text: string): ExtractedClientInfo {
   const email = (text.match(/[\w.+-]+@[\w-]+\.[\w.-]+/)?.[0] ?? "").replace(/[.,;:]+$/, "");
 
@@ -448,6 +524,13 @@ export function extractClientInfo(text: string): ExtractedClientInfo {
   // no para buscar inventario.
   const destination = findDestination(text)?.city ?? destinoFueraDeCatalogo(text);
   const year = text.match(/\b(20\d{2})\b/)?.[1] ?? "";
+
+  // Dicho con su etiqueta («nombre grupo: …», «teams name: …»), manda sobre
+  // cualquier nombre deducido.
+  const escrito = nombreDelViajeEscrito(text, year);
+  if (escrito) {
+    return { email, firstName, lastName, centreName, opportunityName: escrito };
+  }
 
   // El nombre de la oportunidad, como los nombra Oravia: CENTRO y año, en
   // mayúsculas. Los suyos son «JAUME BALMES 3er ESO 2027», «VEDRUNA BALAGUER
@@ -574,11 +657,19 @@ export interface DatosDeContacto {
 export function completarDatosDeContacto<T extends DatosDeContacto>(
   actual: T,
   texto: string,
-  opciones: { nombreSuelto?: boolean } = {},
+  opciones: { nombreSuelto?: boolean; anio?: string | number | null } = {},
 ): T {
   const leido = extractClientInfo(texto);
   const vacio = (valor?: string | null) => !valor || !valor.trim();
   const cambios: DatosDeContacto = {};
+
+  // «nombre grupo: jose luis capitan» escrito en el chat (Javier, 04/12/2026):
+  // es una orden explícita y manda sobre el nombre que hubiera, con el año del
+  // viaje si no lo trae.
+  const escrito = nombreDelViajeEscrito(texto, opciones.anio ?? texto.match(/\b(20\d{2})\b/)?.[1] ?? null);
+  if (escrito && escrito !== (actual.opportunityName ?? "").trim()) {
+    cambios.opportunityName = escrito;
+  }
 
   if (vacio(actual.email) && leido.email) cambios.email = leido.email;
   if (vacio(actual.firstName) && vacio(actual.lastName) && leido.firstName) {
@@ -599,7 +690,7 @@ export function completarDatosDeContacto<T extends DatosDeContacto>(
   }
   if (vacio(actual.centreName) && leido.centreName) {
     cambios.centreName = leido.centreName;
-    if (vacio(actual.opportunityName) && leido.opportunityName) {
+    if (!cambios.opportunityName && vacio(actual.opportunityName) && leido.opportunityName) {
       cambios.opportunityName = leido.opportunityName;
     }
   }

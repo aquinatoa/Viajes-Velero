@@ -3244,3 +3244,64 @@ Anthony. Guiones en `scripts/_tmp_act/sc-*.ts` (sin versionar).
 - Zoho cortó la renovación del token («Access Denied») tras muchos guiones seguidos; se levanta solo.
 - **Correo a Javier** reescrito en Validación con todo esto y el depósito de la 0007; el correo da el arreglo por
   subido: subir antes de validar.
+
+## Estado a 07/12/2026 — correcciones de Javier (4/12) y Ricard (7/12), SIN commit
+
+Rama `comision-cliente-y-extras` (worktree `wt-oportunidades`). Todo en local, sin commit ni push
+hasta el «súbelo» de Anthony. `npm test` completo en verde y `npm run build` correcto.
+Correo al cliente enviado el 07/12 a las 10:37 («lo revisamos y os confirmamos»).
+
+Hecho:
+- Caja de texto del compositor más grande y que crece (hasta el 50 % de la pantalla).
+- Catalán: alumnes, professors, nens, acompanyants… se reconocen (`requestService.ts`).
+- Nombre del viaje escrito con etiqueta («nombre grupo: …») manda sobre el deducido.
+- Bus de 55 plazas ya no se toma por el grupo (solo se quitan las cifras de plazas de las líneas de transporte).
+- Fechas «26.-29.03.2027» y tres fechas en el mensaje (de la mínima a la máxima).
+- Fase del CRM con blueprint «Gestión comercial»: `server/faseEnBlueprint.ts` + `cambiarFaseDelTrato` en
+  `zoho.ts` (transiciones con casilla y nota). SIN PROBAR contra su CRM: pedir «tienes mi permiso».
+- Filas duplicadas en Servicios Contratados: carrera de dos aceptaciones; ahora se reclama la elección
+  en BD (`updateMany … chosenOptionNumber: null`) y se reutiliza la escritura en curso. El botón de la
+  página pública se bloquea. Las 8 filas duplicadas del trato 734060000037756001 SIGUEN en su CRM.
+- Ficha: la etiqueta dice «CRM · <fase>» y, si lo que ha pasado va por delante del CRM, un aviso lo dice.
+- Documento: condiciones de pago de Oravia (30/70 si el proveedor pide ≤30 %, 50/50 si más; resto 30
+  días antes), sin el pago del hotel; «Fechas especiales» fuera de Observaciones; € en suplementos;
+  en Sports «Extras» en vez de «Actividades» (4 idiomas); «por persona» solo si lo son todas.
+  Lógica en `src/domain/pagoAlCliente.ts`, pruebas en `tests/pagoAlCliente.test.ts`.
+- Alojamiento: tira «Elegidos» siempre visible con ×; tras cada búsqueda se quita lo que ya no sale y
+  se dice cuál (era el «ya no está disponible en la búsqueda actual»).
+- Buscadores: también por proveedor / documento de origen.
+- Actividades y extras filtradas por departamento del documento (como los hoteles). Al subir una
+  tarifa, el departamento sale marcado con el de quien sube (Ricard → Sports, Ruth → Grupos).
+  OJO: los documentos ya subidos sin departamento siguen saliendo en los dos; hay que marcarlos en Tarifas.
+
+Pendiente: revisión de Anthony en local (http://localhost:5173), permiso para probar el blueprint y
+limpiar los duplicados, y contestar al cliente con lo implantado.
+
+### 07/12/2026, después — con «tienes mi permiso» de Anthony, en SU CRM (trato de prueba 734060000037756001)
+- Borradas las 4 filas duplicadas de Servicios Contratados (014, 016, 018, 020). Quedan 013, 015, 017, 019.
+- Prueba real del blueprint con `cambiarFaseDelTrato`: pasó de «Preparando Presupuesto» → «Presupuesto
+  Enviado» → «Seguimiento al Presupuesto». Se quedó ahí: «Pendiente de Depósito» exige «Tipo de pago»
+  (Crédito / Prepago), que el trato no tiene. Queda con la casilla del presupuesto marcada y los dos
+  proveedores puestos (PortAventura y Hotel Santa Mónica Playa). Las escrituras salen a nombre de Javier
+  (la conexión es suya).
+- Arreglos que salieron de la prueba: cada paso manda los datos que el trato ya tiene (Zoho los exige);
+  los proveedores se sacan de las filas; el error de un paso dice qué campo pide el CRM; los valores que la
+  app no sabe se fijan en `ZOHO_BLUEPRINT_DEFECTOS` (p. ej. `{"Tipo_de_Pago":"Prepago"}`), sin poner aún.
+- PREGUNTAR A JAVIER: qué «Tipo de pago» poner al aceptar el colegio (¿Prepago siempre?).
+- La API vieja sigue en :8787 (PID 24272, código anterior): revisar en http://localhost:5180 (API :8790,
+  `vite.revision.config.ts`, no versionar).
+
+### 07/12/2026, cierre — Anthony elige «A»: subir todo junto, con «Prepago» por defecto
+- «Prepago» por defecto en `server/zoho.ts` (`defectosDelBlueprint`, base `{Tipo_de_Pago:"Prepago"}` + lo que
+  haya en `ZOHO_BLUEPRINT_DEFECTOS`). Si el trato ya trae un valor, se respeta. Motivo: 1.600 tratos en Prepago
+  frente a 52 en Crédito, y ningún dato del que deducirlo. Probado: el trato 734060000037756001 está ya en
+  «Pendiente de deposito» con Prepago.
+- En esta subida entran también los cambios del 30/11 que nunca se subieron: comisión del cliente en
+  PortAventura (14 % / 17 %), costes de los extras de fútbol, arbitraje y amistosos (migración
+  `20261130100000_extras_futbol_costes_arbitraje_amistosos`). Su correo nunca se envió: va dentro del de cierre.
+- `npm test` en verde y build correcto. Revisión en http://localhost:5181 (API :8791).
+- Correo de cierre redactado (SIN enviar, solo cuando esté subido, por Validación):
+  `NEO/Proyectos NEOINTEC/CRM Studio/clientes/Viajes Velero Ops/asuntos/2026-12-07-correo-cierre-correcciones/salida/texto-cliente-1.md`.
+- Antes del commit: fuera `vite.revision.config.ts`, `scripts/_tmp_act/`, `inventory-documents/`, `proposal-deliveries/`.
+- Pendiente de Oravia: si les vale Prepago por defecto, PVP del arbitraje (78,40 / 168) y del amistoso entre
+  turoperadores distintos (314), y qué otros clientes llevan el 17 %.

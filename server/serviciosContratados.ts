@@ -458,7 +458,24 @@ async function tarifasDelHotel(
  * apunta en el registro, porque la elección del colegio ya está guardada y no
  * puede depender de Zoho.
  */
+/**
+ * Las escrituras en curso, por entrega. Dos llamadas a la vez para la misma
+ * entrega leían las dos el subformulario vacío y escribían las dos sus filas:
+ * cada fila salía duplicada (Javier, 04/12/2026). La segunda espera a la primera
+ * y devuelve su resultado.
+ */
+const enCurso = new Map<string, Promise<ResultadoDeContratar | null>>();
+
 export async function contratarEnElCrm(deliveryId: string, optionNumber: number): Promise<ResultadoDeContratar | null> {
+  const clave = `${deliveryId}#${optionNumber}`;
+  const yaVa = enCurso.get(clave);
+  if (yaVa) return yaVa;
+  const trabajo = contratarEnElCrmUnaVez(deliveryId, optionNumber).finally(() => enCurso.delete(clave));
+  enCurso.set(clave, trabajo);
+  return trabajo;
+}
+
+async function contratarEnElCrmUnaVez(deliveryId: string, optionNumber: number): Promise<ResultadoDeContratar | null> {
   try {
     const delivery = await prisma.proposalDelivery.findUnique({
       where: { id: deliveryId },

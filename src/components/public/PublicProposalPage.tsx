@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import isotipo from "../../assets/oravia-isotipo.png";
 import { fechaEnIdioma, idiomaDelDocumento, texto, type ClaveDeTexto } from "../../domain/idiomaDelDocumento";
 
@@ -41,6 +41,8 @@ interface OpcionDelDocumento {
   gratuidades: string | null;
   condiciones: Condicion[];
   observaciones: Condicion[];
+  /** Lo que se paga al confirmar, en %; el resto, 30 días antes de llegar. */
+  pagoInicial?: number;
 }
 
 interface ActividadDelDocumento {
@@ -74,6 +76,8 @@ interface DocumentoDelCliente {
   } | null;
   /** Las notas de quien preparó la propuesta (horarios, condiciones de pago…). */
   notas?: string | null;
+  /** Sports: «Extras» en vez de «Actividades». */
+  extras?: boolean;
 }
 
 interface PublicProposal {
@@ -119,6 +123,7 @@ export function PublicProposalPage({ token }: { token: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [choosing, setChoosing] = useState<number | null>(null);
+  const eligiendoRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -142,6 +147,10 @@ export function PublicProposalPage({ token }: { token: string }) {
 
   async function choose(optionNumber: number) {
     if (!proposal || proposal.chosenOptionNumber) return;
+    // Una sola aceptación a la vez: con un doble clic salían las filas de
+    // «Servicios Contratados» duplicadas en el CRM (Javier, 04/12/2026).
+    if (eligiendoRef.current) return;
+    eligiendoRef.current = true;
     setChoosing(optionNumber);
     setError("");
     try {
@@ -159,6 +168,7 @@ export function PublicProposalPage({ token }: { token: string }) {
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo registrar la elección.");
     } finally {
+      eligiendoRef.current = false;
       setChoosing(null);
     }
   }
@@ -191,6 +201,8 @@ export function PublicProposalPage({ token }: { token: string }) {
   const formatDate = (iso: string | null) => fechaEnIdioma(iso, idioma);
   const chosen = proposal.chosenOptionNumber;
   const { opciones, actividades, resumen } = proposal.documento;
+  // Sports: «Extras» en vez de «Actividades» (Ricard, 07/12/2026).
+  const extras = Boolean(proposal.documento.extras);
   // Solo actividades (Ruth, 02/11/2026): no hay entre qué elegir, se acepta la propuesta.
   const sinAlojamiento = opciones.length === 0;
 
@@ -317,6 +329,13 @@ export function PublicProposalPage({ token }: { token: string }) {
                     </div>
                   ) : null}
 
+                  {opcion.pagoInicial ? (
+                    <div className="pp__block">
+                      <p className="pp__label">{T("condicionesDePago")}</p>
+                      <p className="pp__optdetail">{T("pagoEnDosVeces", { a: opcion.pagoInicial, b: 100 - opcion.pagoInicial })}</p>
+                    </div>
+                  ) : null}
+
                   <Condiciones titulo={T("condiciones")} lista={opcion.condiciones} />
                   <Condiciones titulo={T("observaciones")} lista={opcion.observaciones} />
 
@@ -341,7 +360,7 @@ export function PublicProposalPage({ token }: { token: string }) {
 
         {actividades ? (
           <section className="pp__sec">
-            <h2 className="pp__sectitle">{sinAlojamiento ? "1" : "2"} · {T("actividades")}</h2>
+            <h2 className="pp__sectitle">{sinAlojamiento ? "1" : "2"} · {T(extras ? "extras" : "actividades")}</h2>
             <p className="pp__secintro">{actividades.intro}</p>
             <div className="pp__acts">
               {actividades.lista.map((actividad, i) => (
@@ -368,7 +387,7 @@ export function PublicProposalPage({ token }: { token: string }) {
                 </article>
               ))}
               <div className="pp__acttotal">
-                <strong>{T("totalDeLasActividades")}</strong>
+                <strong>{T(extras ? "totalDeLosExtras" : "totalDeLasActividades")}</strong>
                 <div>
                   <strong className="pp__acttotalnum">{actividades.total}</strong>
                   {actividades.totalDetalle ? <span>{actividades.totalDetalle}</span> : null}
@@ -396,7 +415,7 @@ export function PublicProposalPage({ token }: { token: string }) {
                   <tr>
                     <th>{T("columnaOpcion")}</th>
                     <th>{T("columnaAlojamiento")}</th>
-                    <th>{T("columnaActividades")}</th>
+                    <th>{T(extras ? "columnaExtras" : "columnaActividades")}</th>
                     <th>{T("columnaTotal")}</th>
                   </tr>
                 </thead>

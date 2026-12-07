@@ -8,7 +8,9 @@ export {
   extractClientInfo,
   completarDatosDeContacto,
   sugerirDepartamento,
-  extractRequestExtras
+  extractRequestExtras,
+  nombreDelViajeEscrito,
+  pareceNombreDeducido
 } from "./requestService";
 export { buildProposal, approveProposal, confirmFinalSelection } from "./proposalService";
 export {

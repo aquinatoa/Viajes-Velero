@@ -32,6 +32,15 @@ import {
   textoDelSuplemento,
   type SuplementoB2C,
 } from "../../domain/suplementoB2C";
+import {
+  COMISION_CLIENTE_ESPECIAL,
+  COMISION_CLIENTE_NORMAL,
+  comisionPorDefecto,
+  comisionValida,
+  lineasConComision,
+  llevaComisionDelCliente,
+  precioConComision,
+} from "../../domain/comisionDelCliente";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   buildProposal,
@@ -46,6 +55,8 @@ import {
   extractClientInfo,
   completarDatosDeContacto,
   sugerirDepartamento,
+  nombreDelViajeEscrito,
+  pareceNombreDeducido,
 } from "../../services/mcpTools";
 import {
   abrirProposalPdf,
@@ -419,7 +430,9 @@ function porQueNoHayActividades(datos: NormalizedRequestDraft | null, resultado:
 function coincideActividad(item: ActivitySearchMatch, texto: string): boolean {
   // \u00abMSH\u00bb encuentra lo de Cambrils Park: los alias viven en `aliasDeProveedor`.
   return algunCampoCoincide(
-    [item.activity.activityName, item.activity.supplierName, item.activity.locationMain, item.rate.ageLabel],
+    // También el documento de origen: muchas tarifas no traen proveedor y el
+    // documento se llama como él («MSH 2027», «Taiga»). Ricard, 07/12/2026.
+    [item.activity.activityName, item.activity.supplierName, item.activity.sourceDocumentName, item.activity.locationMain, item.rate.ageLabel],
     texto,
   );
 }
@@ -433,7 +446,7 @@ function coincideHotel(item: AccommodationSearchMatch, texto: string): boolean {
   // Escribir «MSH» encuentra Mediterrània, Villa Bonita…: los alias viven en
   // `aliasDeProveedor` (reunión con Oravia, 05/11/2026).
   return algunCampoCoincide(
-    [item.accommodation.accommodationName, item.accommodation.locality, item.accommodation.categoryType],
+    [item.accommodation.accommodationName, item.accommodation.locality, item.accommodation.categoryType, item.accommodation.sourceDocumentName],
     texto,
   );
 }
@@ -457,6 +470,17 @@ export function RequestCanvas({
   // La petición
   const [mensajes, setMensajes] = useState<string[]>([]);
   const [borrador, setBorrador] = useState("");
+  // La caja crece con lo que se escribe, hasta media pantalla (Javier,
+  // 04/12/2026: «cuando escribimos varias líneas no se ven las de arriba»).
+  const compositorRef = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    const caja = compositorRef.current;
+    if (!caja) return;
+    caja.style.height = "auto";
+    const tope = Math.round(window.innerHeight * 0.5);
+    caja.style.height = `${Math.min(caja.scrollHeight + 2, tope)}px`;
+    caja.style.overflowY = caja.scrollHeight + 2 > tope ? "auto" : "hidden";
+  }, [borrador]);
   const [form, setForm] = useState<ParseTripRequestInput>({
     clientType: "new",
     email: "",
@@ -587,6 +611,11 @@ export function RequestCanvas({
    */
   const [suplementosB2C, setSuplementosB2C] = useState<Record<string, SuplementoB2C>>({});
   /**
+   * La comisión del cliente puesta a mano en una actividad con PVP (PortAventura). Sin
+   * ella, la de por defecto: 14 % cliente normal, 17 % cliente especial (Javier, 26/11/2026).
+   */
+  const [comisionesCliente, setComisionesCliente] = useState<Record<string, number>>({});
+  /**
    * Cómo es la estancia (Ruth, 19/10/2026): la pensión de cada noche, y la
    * habitación y pensión de profesores y chófer. Cada hotel la calcula con sus
    * tarifas y suplementos.
@@ -636,6 +665,10 @@ export function RequestCanvas({
   // La búsqueda se lanza desde manejadores que aún no ven el estado nuevo
   // (recuperar un borrador): lee lo ad hoc de aquí.
   const adHocRef = useRef<{ hoteles: HotelAdHoc[]; actividades: ActividadAdHoc[] }>({ hoteles: [], actividades: [] });
+  // Lo elegido en este momento, para la búsqueda (que corre fuera del render), y el
+  // nombre de cada alojamiento que ha salido, para poder decir cuál se ha quitado.
+  const elegidosRef = useRef<string[]>([]);
+  const nombresDeHotelRef = useRef(new Map<string, string>());
   adHocRef.current = { hoteles: hotelesAdHoc, actividades: actividadesAdHoc };
 
   // Cierre
@@ -795,6 +828,7 @@ export function RequestCanvas({
       setPreciosFijados(estado.preciosFijados ?? {});
       setDescuentos(estado.descuentos ?? {});
       setSuplementosB2C(estado.suplementosB2C ?? {});
+      setComisionesCliente(estado.comisionesCliente ?? {});
       setLineas(estado.lineas ?? {});
       setComposicion(estado.composicion ?? COMPOSICION_POR_DEFECTO);
       setNotas(estado.notas ?? "");
@@ -930,6 +964,7 @@ export function RequestCanvas({
         preciosFijados,
         descuentos,
         suplementosB2C,
+        comisionesCliente,
         lineas,
         composicion,
         notas,
@@ -968,7 +1003,7 @@ export function RequestCanvas({
     return () => {
       if (guardadoRef.current) window.clearTimeout(guardadoRef.current);
     };
-  }, [mensajes, borrador, form, entendido, tope, requisitos, departamento, conversacion, respuestasLibres, fijados, preguntadas, elegidos, programaBase, excepciones, preciosFijados, descuentos, suplementosB2C, lineas, composicion, notas, alumnosPorTarifa, acompanantesPorHotel, hotelesAdHoc, actividadesAdHoc, fechasDeVisita, modalidades, pedidasHechas, rehaceEntrega, solicitudId, canal, enviada]);
+  }, [mensajes, borrador, form, entendido, tope, requisitos, departamento, conversacion, respuestasLibres, fijados, preguntadas, elegidos, programaBase, excepciones, preciosFijados, descuentos, suplementosB2C, comisionesCliente, lineas, composicion, notas, alumnosPorTarifa, acompanantesPorHotel, hotelesAdHoc, actividadesAdHoc, fechasDeVisita, modalidades, pedidasHechas, rehaceEntrega, solicitudId, canal, enviada]);
 
   /** Recupera el borrador y vuelve a buscar hoteles: las tarifas pueden haber cambiado. */
   function recuperar() {
@@ -992,6 +1027,7 @@ export function RequestCanvas({
     setPreciosFijados(recuperable.preciosFijados ?? {});
     setDescuentos(recuperable.descuentos ?? {});
     setSuplementosB2C(recuperable.suplementosB2C ?? {});
+    setComisionesCliente(recuperable.comisionesCliente ?? {});
     setLineas(recuperable.lineas ?? {});
     setComposicion(recuperable.composicion ?? COMPOSICION_POR_DEFECTO);
     setNotas(recuperable.notas ?? "");
@@ -1189,6 +1225,20 @@ export function RequestCanvas({
           (m) => m.activity.activityName,
         ),
       );
+      // Lo elegido que ya no sale con los datos nuevos (otro destino, otras fechas,
+      // otro grupo) se quita y se dice cuál. Antes se quedaba elegido sin verse y al
+      // generar saltaba «Uno de los alojamientos seleccionados ya no está disponible
+      // en la búsqueda actual» (Ricard, 07/12/2026).
+      const siguen = new Set(alojamientos.matches.map((m: AccommodationSearchMatch) => m.accommodation.id));
+      adHocRef.current.hoteles.forEach((h) => siguen.add(h.id));
+      const perdidos = elegidosRef.current.filter((id) => !siguen.has(id));
+      if (perdidos.length > 0) {
+        setElegidos((actuales) => actuales.filter((id) => siguen.has(id)));
+        const nombres = perdidos.map((id) => `«${nombresDeHotelRef.current.get(id) ?? "un alojamiento"}»`).join(", ");
+        setAviso(
+          `Se ha quitado de la selección ${nombres}: con los datos de la petición ya no sale en la búsqueda. Elige otro si hace falta.`,
+        );
+      }
       if (alojamientos.matches.length === 0) {
         setAviso(porQueNoHayHoteles(datos, alojamientos));
       }
@@ -1224,15 +1274,23 @@ export function RequestCanvas({
         ? encontrada
         : { ...encontrada, rate: { ...encontrada.rate, salePvpAmount: puesto }, precioFijado: puesto };
     // Con líneas, lo que se suma por alumno es el total del grupo repartido.
-    // El suplemento B2C va primero, dentro del precio de cada entrada; el
-    // descuento, después, a cada persona: a la tarifa o a cada línea.
+    // En orden: la comisión del cliente sobre el PVP (el neto B2B), el suplemento
+    // B2C sobre ese neto y, al final, el descuento a cada persona.
     const descuento = descuentos[id];
     const suplemento = suplementosB2C[id];
-    const activas = lineasConSuplemento((lineas[id] ?? []).filter((l) => l.cantidad > 0), suplemento);
+    const comision = comisionDe(id, encontrada);
+    const sinComision = (lineas[id] ?? []).filter((l) => l.cantidad > 0);
+    const conComision = lineasConComision(sinComision, comision);
+    const activas = lineasConSuplemento(conComision, suplemento);
     if (activas.length === 0) {
-      const conSuplemento: ActivitySearchMatch = suplementoValido(suplemento)
-        ? { ...base, rate: { ...base.rate, salePvpAmount: precioConSuplemento(base.rate.salePvpAmount, suplemento) } }
-        : base;
+      const pvp = base.rate.salePvpAmount;
+      const neto = comision === null ? pvp : precioConComision(pvp, comision);
+      const datosComision = comision === null || !(pvp > 0) ? null : { porcentaje: comision, pvp, neto };
+      const conSuplemento: ActivitySearchMatch = {
+        ...base,
+        rate: { ...base.rate, salePvpAmount: precioConSuplemento(neto, suplemento) },
+        comisionCliente: datosComision,
+      };
       if (!descuentoValido(descuento)) return conSuplemento;
       const antes = conSuplemento.rate.salePvpAmount;
       return {
@@ -1243,8 +1301,13 @@ export function RequestCanvas({
     }
     const alumnos = entendido?.participants ?? 0;
     const conDescuento = lineasConDescuento(activas, descuento, alumnos);
+    const comisionCliente =
+      comision === null || !(alumnos > 0)
+        ? null
+        : { porcentaje: comision, pvp: porAlumno(sinComision, alumnos), neto: porAlumno(conComision, alumnos) };
     return {
       ...base,
+      comisionCliente,
       lineas: conDescuento,
       rate: { ...base.rate, salePvpAmount: porAlumno(conDescuento, alumnos) },
       descuento: descuentoValido(descuento) ? { ...descuento, antes: porAlumno(activas, alumnos) } : null,
@@ -1289,6 +1352,10 @@ export function RequestCanvas({
     const delDestino = new Set(hotelesPorDestino.delDestino.map((m) => m.accommodation.id));
     return todos.filter((m) => delDestino.has(m.accommodation.id) || m.adHoc || elegidos.includes(m.accommodation.id));
   }, [hotelesVista, hoteles, busquedaHoteles, verDeCerca, hotelesPorDestino, elegidos]);
+  elegidosRef.current = elegidos;
+  useEffect(() => {
+    for (const m of hoteles?.matches ?? []) nombresDeHotelRef.current.set(m.accommodation.id, m.accommodation.accommodationName);
+  }, [hoteles]);
 
   /** Pone, cambia o quita el descuento de una actividad. */
   function ponerDescuento(id: string, tipo: "" | "EUR" | "PCT", valor: number | null) {
@@ -1296,6 +1363,26 @@ export function RequestCanvas({
       const siguiente = { ...antes };
       if (!tipo) delete siguiente[id];
       else siguiente[id] = { tipo, valor: valor ?? antes[id]?.valor ?? (tipo === "EUR" ? 2 : 10) };
+      return siguiente;
+    });
+  }
+
+  /**
+   * La comisión del cliente de una actividad: null si su proveedor no da comisión sobre
+   * el PVP; si no, la puesta a mano o la de por defecto según para quién se cotiza.
+   */
+  function comisionDe(id: string, item: ActivitySearchMatch): number | null {
+    if (!llevaComisionDelCliente(item.rate) && !(item.alternativas ?? []).some(llevaComisionDelCliente)) return null;
+    const puesta = comisionesCliente[id];
+    return comisionValida(puesta) ? puesta : comisionPorDefecto(canal);
+  }
+
+  /** Cambia la comisión del cliente de una actividad; null vuelve a la de por defecto. */
+  function ponerComision(id: string, porcentaje: number | null) {
+    setComisionesCliente((antes) => {
+      const siguiente = { ...antes };
+      if (porcentaje === null || !comisionValida(porcentaje)) delete siguiente[id];
+      else siguiente[id] = porcentaje;
       return siguiente;
     });
   }
@@ -1892,9 +1979,13 @@ export function RequestCanvas({
     // efecto de arriba consulta en el CRM quién es. Si la respuesta no ha servido
     // para nada más, un nombre suelto es el contacto.
     const sinNada = !r.contesta && Object.keys(r.aplicar).length === 0;
-    const contacto = completarDatosDeContacto(form, texto, { nombreSuelto: sinNada });
+    // El año del viaje, para «nombre grupo: jose luis capitan» sin año (Javier, 04/12/2026).
+    const anioDelViaje = (lectura.dateFrom || entendido?.dateFrom || "").slice(0, 4) || null;
+    const contacto = completarDatosDeContacto(form, texto, { nombreSuelto: sinNada, anio: anioDelViaje });
     const apuntaContacto = contacto !== form;
-    if (apuntaContacto) setForm((actual) => completarDatosDeContacto(actual, texto, { nombreSuelto: sinNada }));
+    if (apuntaContacto) {
+      setForm((actual) => completarDatosDeContacto(actual, texto, { nombreSuelto: sinNada, anio: anioDelViaje }));
+    }
 
     // Si solo era el contacto, no se insiste con «eso no me dice cuántos
     // profesores van»: se dice que se ha apuntado y se vuelve a la pregunta.
@@ -2053,6 +2144,9 @@ export function RequestCanvas({
     setOcupado("leyendo");
     try {
       const datosCliente = extractClientInfo(texto);
+      // Un nombre dicho con su etiqueta («teams Name: Muothathal 2027») sustituye
+      // al que la app hubiera puesto sola («2027», «Salou 2027»), no a uno tecleado.
+      const nombreEscrito = nombreDelViajeEscrito(texto, texto.match(/\b(20\d{2})\b/)?.[1] ?? null);
       const entrada: ParseTripRequestInput = {
         ...form,
         email: form.email || datosCliente.email || "",
@@ -2061,7 +2155,10 @@ export function RequestCanvas({
         // El centro da nombre a la cuenta del CRM. Sin el, la app creaba la
         // cuenta con el nombre de la persona.
         centreName: form.centreName || datosCliente.centreName || "",
-        opportunityName: form.opportunityName || datosCliente.opportunityName || "",
+        opportunityName:
+          nombreEscrito && pareceNombreDeducido(form.opportunityName)
+            ? nombreEscrito
+            : form.opportunityName || datosCliente.opportunityName || "",
         rawTripRequestText: texto,
       };
       setForm(entrada);
@@ -2430,7 +2527,16 @@ export function RequestCanvas({
             Object.entries(lineas).map(([id, ls]) => [
               id,
               lineasConDescuento(
-                lineasConSuplemento(ls.filter((l) => l.cantidad > 0), suplementosB2C[id]),
+                lineasConSuplemento(
+                  lineasConComision(
+                    ls.filter((l) => l.cantidad > 0),
+                    (() => {
+                      const item = actividadesElegibles.find((a) => a.activity.id === id);
+                      return item ? comisionDe(id, item) : null;
+                    })(),
+                  ),
+                  suplementosB2C[id],
+                ),
                 descuentos[id],
                 entendido?.participants ?? 0,
               ),
@@ -2446,6 +2552,7 @@ export function RequestCanvas({
           requisitos,
           descuentos,
           suplementosB2C,
+          comisionesCliente,
           preciosFijados,
           lineasSinDescuento: lineas,
           fechasDeVisita,
@@ -2801,11 +2908,12 @@ export function RequestCanvas({
 
               <div className="cv__pie">
               <textarea
+                ref={compositorRef}
                 className="cv__composer"
                 value={borrador}
                 onChange={(evento) => setBorrador(evento.target.value)}
                 placeholder={textoDeAyuda(pregunta, mensajes.length)}
-                rows={pregunta ? 2 : 3}
+                rows={4}
                 onKeyDown={(evento) => {
                   // Enter envía; Mayús+Enter parte la línea, como en cualquier
                   // chat. Pegar un correo de ocho líneas tiene que seguir
@@ -2969,6 +3077,25 @@ export function RequestCanvas({
               </div>
 
               {selec === "alojamientos" ? (
+                <p className="cv__elegidos" aria-live="polite">
+                  {elegidos.length === 0 ? (
+                    <span className="cv__elegidos-vacio">Ningún alojamiento elegido todavía.</span>
+                  ) : (
+                    <>
+                      <span className="cv__lbl">Elegidos</span>
+                      {elegidos.map((id, i) => (
+                        <span key={id} className="cv__elegido">
+                          <b>{i + 1}</b> {matchHotel(id)?.accommodation.accommodationName ?? nombresDeHotelRef.current.get(id) ?? "Alojamiento"}
+                          <button type="button" aria-label="Quitar de la selección" title="Quitar de la selección" onClick={() => alternarHotel(id)}>
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </>
+                  )}
+                </p>
+              ) : null}
+              {selec === "alojamientos" ? (
                 <div className="cv__opsh">
                   <span className="cv__lbl">
                     {hotelesPorDestino.deCerca.length > 0 && !verDeCerca
@@ -3010,7 +3137,7 @@ export function RequestCanvas({
                               setBuscadorHotelesAbierto(false);
                             }
                           }}
-                          placeholder="Buscar alojamiento…"
+                          placeholder="Buscar alojamiento o proveedor…"
                           aria-label="Buscar alojamiento"
                           autoComplete="off"
                           tabIndex={buscadorHotelesAbierto ? 0 : -1}
@@ -3098,7 +3225,7 @@ export function RequestCanvas({
                               setBuscadorAbierto(false);
                             }
                           }}
-                          placeholder="Buscar actividad…"
+                          placeholder="Buscar actividad o proveedor…"
                           aria-label="Buscar actividad"
                           autoComplete="off"
                           tabIndex={buscadorAbierto ? 0 : -1}
@@ -3372,7 +3499,7 @@ export function RequestCanvas({
                           const importe = activas.length
                             ? conLineas?.rate.salePvpAmount ?? 0
                             : esbozo.length && alumnosGrupo > 0
-                              ? porAlumno(esbozo, alumnosGrupo)
+                              ? porAlumno(lineasConComision(esbozo, comisionDe(item.activity.id, item)), alumnosGrupo)
                               : conLineas?.rate.salePvpAmount ?? item.rate.salePvpAmount;
                           const porUnidad = esbozo.length === 1 && esPorUnidad(
                             [item.rate, ...(item.alternativas ?? [])].find((r) => r.id === esbozo[0].rateId)?.rateUnit,
@@ -3437,18 +3564,45 @@ export function RequestCanvas({
                             ) : null;
                           })()}
                           {(() => {
-                            // PVP, comisión y neto (Ruth, 24/11/2026): PortAventura trae el
-                            // PVP y les da un 20 % de comisión. Por ahora se enseña; lo que
-                            // suma sigue siendo el PVP hasta que confirmen qué paga el colegio.
+                            // PVP, comisión del cliente y neto (Javier, 26/11/2026): al colegio
+                            // se le descuenta un 14 % (cliente normal) o un 17 % (especial) del
+                            // PVP, y ese neto es lo que suma. El coste no se enseña nunca.
                             const m = matchActividad(item.activity.id);
-                            const comision = Number(item.rate.commissionPercent ?? 0);
-                            const pvp = m?.rate.salePvpAmount ?? 0;
-                            if (!(comision > 0) || !(pvp > 0)) return null;
-                            const rebaja = Math.round(pvp * comision) / 100;
+                            const c = m?.comisionCliente;
+                            if (!c) return null;
+                            const porDefecto = comisionPorDefecto(canal);
                             return (
-                              <span className="cv__desc-r" title="La comisión que el proveedor os da sobre el PVP">
-                                PVP {euros(pvp)} · comisión {comision} % (−{euros(rebaja)}) · neto{" "}
-                                <b>{euros(Math.round((pvp - rebaja) * 100) / 100)}</b> por alumno
+                              <span className="cv__desc cv__desc--b2c">
+                                <label title="La comisión que se le descuenta al colegio sobre el PVP">
+                                  <span>Comisión del cliente</span>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max="99"
+                                    step="1"
+                                    inputMode="decimal"
+                                    value={c.porcentaje}
+                                    onChange={(e) =>
+                                      ponerComision(item.activity.id, e.target.value === "" ? null : Number(e.target.value))
+                                    }
+                                  />
+                                  <span aria-hidden="true">%</span>
+                                </label>
+                                <span className="cv__desc-r">
+                                  PVP {euros(c.pvp)} − {c.porcentaje} % (−{euros(Math.round((c.pvp - c.neto) * 100) / 100)}) = neto{" "}
+                                  <b>{euros(c.neto)}</b> por alumno
+                                  {c.porcentaje !== porDefecto ? (
+                                    <button type="button" className="cv__link" onClick={() => ponerComision(item.activity.id, null)}>
+                                      volver al {porDefecto} %
+                                    </button>
+                                  ) : (
+                                    <small>
+                                      {" "}
+                                      · {porDefecto === COMISION_CLIENTE_ESPECIAL ? "cliente especial" : "cliente normal"} (
+                                      {COMISION_CLIENTE_NORMAL} % normal, {COMISION_CLIENTE_ESPECIAL} % especial)
+                                    </small>
+                                  )}
+                                </span>
                               </span>
                             );
                           })()}
@@ -3486,7 +3640,7 @@ export function RequestCanvas({
                             <span className="cv__actm">
                               <span className="cv__actt">{item.activity.activityName}</span>
                               <span className="cv__acts2">
-                                {[item.activity.supplierName, item.activity.durationText]
+                                {[item.activity.supplierName || item.activity.sourceDocumentName, item.activity.durationText]
                                   .filter(Boolean)
                                   .join(" · ") || "Sin proveedor ni duración en el catálogo"}
                               </span>
@@ -6012,11 +6166,19 @@ function VentanaDeActividad({
   const cantidadDe = (rateId: string) => lineas.find((l) => l.rateId === rateId)?.cantidad ?? 0;
   const ponerCantidad = (r: (typeof todas)[number], cantidad: number) => {
     const resto = lineas.filter((l) => l.rateId !== r.id);
+    // Si ya tenía un precio cambiado a mano, se conserva al cambiar la cantidad.
+    const precio = lineas.find((l) => l.rateId === r.id)?.precio ?? r.salePvpAmount;
     const nuevas =
-      cantidad > 0
-        ? [...resto, { rateId: r.id, etiqueta: r.ageLabel || "Tarifa única", precio: r.salePvpAmount, cantidad }]
-        : resto;
+      cantidad > 0 ? [...resto, { rateId: r.id, etiqueta: r.ageLabel || "Tarifa única", precio, cantidad }] : resto;
     onCambiar(nuevas);
+  };
+  // El precio de un servicio (por hora, por partido, por servicio) se puede cambiar en
+  // cada presupuesto. Javier, 26/11/2026, con el arbitraje: «déjalo abierto que lo podamos
+  // modificar, a veces cambia dependiendo de la categoría». Las entradas por persona no.
+  const precioDe = (r: (typeof todas)[number]) => lineas.find((l) => l.rateId === r.id && l.cantidad > 0)?.precio ?? r.salePvpAmount;
+  const ponerPrecio = (r: (typeof todas)[number], precio: number) => {
+    if (!(precio >= 0)) return;
+    onCambiar(lineas.map((l) => (l.rateId === r.id ? { ...l, precio: Math.round(precio * 100) / 100 } : l)));
   };
   const activas = lineas.filter((l) => l.cantidad > 0);
   const total = totalDeLineas(activas);
@@ -6106,7 +6268,24 @@ function VentanaDeActividad({
                                 {r.ageLabel || "Tarifa única"}
                                 {esPorUnidad(r.rateUnit) ? <small> · {textoDeLaUnidad(r)}</small> : null}
                               </td>
-                              <td className="cv__lineas-n">{euros(r.salePvpAmount)}</td>
+                              <td className="cv__lineas-n">
+                                {esPorUnidad(r.rateUnit) && cantidad > 0 ? (
+                                  <span className="cv__lineas-precio">
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      step="0.01"
+                                      inputMode="decimal"
+                                      value={precioDe(r)}
+                                      onChange={(e) => ponerPrecio(r, Number(e.target.value))}
+                                      aria-label={`Precio de ${r.ageLabel || "tarifa única"}`}
+                                    />
+                                    {precioDe(r) !== r.salePvpAmount ? <small>catálogo {euros(r.salePvpAmount)}</small> : null}
+                                  </span>
+                                ) : (
+                                  euros(r.salePvpAmount)
+                                )}
+                              </td>
                               <td>
                                 <input
                                   type="number"
@@ -6118,7 +6297,7 @@ function VentanaDeActividad({
                                   aria-label={`Cuántos con ${r.ageLabel || "tarifa única"}`}
                                 />
                               </td>
-                              <td className="cv__lineas-n">{cantidad > 0 ? euros(r.salePvpAmount * cantidad) : "—"}</td>
+                              <td className="cv__lineas-n">{cantidad > 0 ? euros(precioDe(r) * cantidad) : "—"}</td>
                             </tr>,
                           );
                           return filas;

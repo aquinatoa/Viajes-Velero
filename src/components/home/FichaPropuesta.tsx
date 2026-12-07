@@ -309,7 +309,9 @@ export function FichaPropuesta({ delivery, onClose, incrustada = false, onCambio
           {renombrando === null ? (
             <h3>
               {ficha.viaje.nombre}
-              <span className="opc-fase">{ficha.crm.fase || (ficha.estado === "SENT" ? "Propuesta enviada" : "Sin enviar")}</span>
+              <span className="opc-fase" title="La fase en la que está el trato en vuestro CRM">
+                {ficha.crm.fase ? `CRM · ${ficha.crm.fase}` : ficha.estado === "SENT" ? "Propuesta enviada" : "Sin enviar"}
+              </span>
               <button
                 type="button"
                 className="opc-renombrar"
@@ -459,6 +461,25 @@ export function FichaPropuesta({ delivery, onClose, incrustada = false, onCambio
           fase={ficha.crm.fase}
           sinCrm={!ficha.crm.dealId}
         />
+        {(() => {
+          // Lo que confundía a Javier (4/12): la barra marcaba en verde hasta
+          // «Pendiente de depósito» y la etiqueta decía «Preparando Presupuesto».
+          // Si lo que ha pasado va por delante de la fase del CRM, se dice en claro.
+          if (!ficha.crm.dealId || !ficha.crm.respondio) return null;
+          const enCrm = ficha.embudo.findIndex((p) => p.actual);
+          let ultima = -1;
+          ficha.embudo.forEach((p, i) => {
+            if (p.hecho) ultima = i;
+          });
+          if (ultima < 0 || (enCrm >= 0 && ultima <= enCrm)) return null;
+          const paso = ficha.embudo[ultima];
+          return (
+            <p className="opx-avance__nota">
+              Por lo que ha pasado ({paso.detalle ?? paso.fase}) le tocaría «{paso.fase}», pero en el CRM sigue en «
+              {ficha.crm.fase || "sin fase"}». {aside ? "Muévela con «Mover de fase»." : "Hay que moverla en el CRM."}
+            </p>
+          );
+        })()}
         {/* El panel de «Mover de fase», que pone la pantalla que contiene la ficha. */}
         {aside ? (
           <details className="opc-moverd">

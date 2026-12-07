@@ -468,8 +468,11 @@ prueba("la página del enlace lleva las actividades y el precio por persona, com
 
 prueba("las condiciones de la página salen sin etiquetas internas", () => {
   const todas = documentoMinana.opciones.flatMap((o) => o.condiciones.map((c) => `${c.etiqueta}: ${c.texto}`));
-  assert.ok(todas.length > 0);
   assert.ok(!todas.some((t) => /\[[A-Z_]+\]|GRATUITY|PAYMENT/.test(t)), todas.join(" | "));
+  // El pago del hotel («Depósito 20€/pax») es lo que nos cobra a nosotros: no se
+  // enseña. En su lugar, las condiciones de Oravia (Javier, 04/12/2026).
+  assert.ok(!todas.some((t) => /20\s*€\/pax/.test(t)), todas.join(" | "));
+  assert.ok(documentoMinana.opciones.every((o) => o.pagoInicial === 30));
 });
 
 // ── Solo actividades (Ruth, 02/11/2026) ──────────────────────────────────────

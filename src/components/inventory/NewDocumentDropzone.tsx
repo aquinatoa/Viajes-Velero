@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   ClientSegment,
   InventoryTargetType,
@@ -13,6 +13,7 @@ import {
   createInventoryDocumentApi,
   detectarClienteEspecialApi,
   esperarLecturaDeDocumento,
+  meApi,
   createInventoryDocumentStagingApi,
   uploadInventoryDocumentFileApi,
 } from "../../services/apiClient";
@@ -116,6 +117,21 @@ export function NewDocumentDropzone({ onDone, onCancel }: Props) {
   // Javier, 08/10/2026: el mismo hotel vale distinto para Grupos y para
   // Turismo Deportivo. "" = vale para los dos.
   const [departamento, setDepartamento] = useState<TariffDepartment | "">("");
+  // Por defecto, el de quien sube: lo que sube Ricard es de Sports y lo que sube
+  // Ruth, de Grupos (Ricard, 07/12/2026). Así las actividades y extras de uno no
+  // salen al otro. Quien no tiene departamento (administración) elige.
+  const departamentoDeQuienSube = useRef<TariffDepartment | "">("");
+  useEffect(() => {
+    let vivo = true;
+    meApi()
+      .then(({ user }) => {
+        if (vivo && user.department) departamentoDeQuienSube.current = user.department as TariffDepartment;
+      })
+      .catch(() => undefined);
+    return () => {
+      vivo = false;
+    };
+  }, []);
 
   const [paso, setPaso] = useState<PasoKey | null>(null);
   const [segundosLeyendo, setSegundosLeyendo] = useState(0);
@@ -129,7 +145,7 @@ export function NewDocumentDropzone({ onDone, onCancel }: Props) {
     setFile(elegido);
     setNombre(deducido.nombre);
     setAño(deducido.año);
-    setDepartamento(deducido.departamento);
+    setDepartamento(deducido.departamento || departamentoDeQuienSube.current);
     setError(null);
   }
 

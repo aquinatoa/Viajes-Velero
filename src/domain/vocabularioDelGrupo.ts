@@ -85,3 +85,20 @@ export function conVocabularioEnTodo<T>(valor: T, departamento: Departamento, sa
   };
   return recorrer(valor) as T;
 }
+
+/**
+ * En Sports lo que acompaña al alojamiento son «extras» (bus, lavandería,
+ * pistas), no actividades: Ricard, 07/12/2026. Solo para el texto que monta la
+ * app; el nombre que el proveedor da a cada cosa no se toca.
+ */
+export function conExtras(texto: string): string;
+export function conExtras(texto: string | null): string | null;
+export function conExtras(texto: string | null): string | null {
+  if (!texto) return texto;
+  return texto
+    .replace(/\bactividades\b/gi, (h) => comoEstaba(h, "extras"))
+    .replace(/\bactividad\b/gi, (h) => comoEstaba(h, "extra"))
+    .replace(/\bel programa de extras\b/gi, (h) => comoEstaba(h, "los extras"))
+    .replace(/\bel mismo programa\b/gi, (h) => comoEstaba(h, "los mismos extras"))
+    .replace(/\bCada extra indica en qué opciones va incluida\b/g, "Cada extra indica en qué opciones va incluido");
+}

@@ -96,6 +96,19 @@ const TEXTOS = {
   observaciones: { es: "Observaciones", ca: "Observacions", en: "Remarks", fr: "Remarques" },
   actividades: { es: "Las actividades", ca: "Les activitats", en: "Activities", fr: "Les activités" },
   totalDeLasActividades: { es: "Total de las actividades", ca: "Total de les activitats", en: "Activities total", fr: "Total des activités" },
+  // En Sports lo que acompaña al alojamiento son extras (bus, lavandería, pistas), no
+  // actividades: Ricard, 07/12/2026.
+  extras: { es: "Los extras", ca: "Els extres", en: "Extras", fr: "Les extras" },
+  totalDeLosExtras: { es: "Total de los extras", ca: "Total dels extres", en: "Extras total", fr: "Total des extras" },
+  columnaExtras: { es: "Extras", ca: "Extres", en: "Extras", fr: "Extras" },
+  // Las condiciones de pago de Oravia al colegio, no las del hotel (Javier, 04/12/2026).
+  condicionesDePago: { es: "Condiciones de pago", ca: "Condicions de pagament", en: "Payment terms", fr: "Conditions de paiement" },
+  pagoEnDosVeces: {
+    es: "{a} % de depósito al confirmar la reserva y el {b} % restante 30 días antes de la llegada.",
+    ca: "{a} % de dipòsit en confirmar la reserva i el {b} % restant 30 dies abans de l'arribada.",
+    en: "{a}% deposit on confirming the booking and the remaining {b}% 30 days before arrival.",
+    fr: "Acompte de {a} % à la confirmation de la réservation et les {b} % restants 30 jours avant l'arrivée.",
+  },
   resumen: { es: "Resumen del viaje", ca: "Resum del viatge", en: "Trip summary", fr: "Résumé du voyage" },
   columnaOpcion: { es: "Opción", ca: "Opció", en: "Option", fr: "Option" },
   columnaAlojamiento: { es: "Alojamiento", ca: "Allotjament", en: "Accommodation", fr: "Hébergement" },

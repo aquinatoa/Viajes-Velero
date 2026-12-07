@@ -927,12 +927,29 @@ export async function searchActivitiesDb(
   const documentLocations = await loadSourceDocumentLocations(
     activities.map((activity) => activity.sourceDocumentId)
   );
+  // Por departamento, como los alojamientos: lo que sube Sports no sale en
+  // Grupos ni al revés (Ricard, 07/12/2026). Manda el documento de la tarifa y,
+  // si no, el de la actividad; sin departamento en ninguno, vale para los dos.
+  const wantedDepartment = (filters.department ?? "").trim() || null;
+  const documentDepartments = wantedDepartment
+    ? await loadSourceDocumentDepartments([
+        ...activities.map((activity) => activity.sourceDocumentId),
+        ...activities.flatMap((activity) => activity.rates.map((rate) => rate.sourceDocumentId)),
+      ])
+    : new Map<string, string | null>();
+  const delDepartamento = (rate: { sourceDocumentId: string | null }, activity: { sourceDocumentId: string | null }) => {
+    if (!wantedDepartment) return true;
+    const doc = rate.sourceDocumentId ?? activity.sourceDocumentId;
+    const departamento = doc ? documentDepartments.get(doc) ?? null : null;
+    return !departamento || departamento === wantedDepartment;
+  };
 
   const perRateMatchesTodos: ActivitySearchMatch[] = activities
     .flatMap((activity) => {
       const tienePropia = actividadesConPropia.has(normalizeText(activity.activityName));
       return activity.rates
         .filter(matchesSegment)
+        .filter((rate) => delDepartamento(rate, activity))
         .filter((rate) => !tienePropia || rate.clientSegment === especialPedidoAct)
         .map((rate) => {
         const scored = scoreActivityMatch(
